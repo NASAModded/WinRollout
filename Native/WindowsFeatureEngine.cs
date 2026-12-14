@@ -101,19 +101,19 @@ public static class WindowsFeatureEngine
         out ulong changeStamp)
     {
         ulong stamp = 0;
-        int count = 0;
+        nuint count = 0;
         int status = NtdllInterop.RtlQueryAllFeatureConfigurations(configurationType, &stamp, null, ref count);
 
-        if (count <= 0)
+        if (count == 0)
         {
             changeStamp = stamp;
             return [];
         }
 
         // Small headroom in case the kernel store grows between the two calls
-        int capacity = count + 64;
+        int capacity = checked((int)count + 64);
         var buffer = new RtlFeatureConfiguration[capacity];
-        int actualCount = capacity;
+        nuint actualCount = (nuint)capacity;
 
         fixed (RtlFeatureConfiguration* ptr = buffer)
         {
@@ -124,10 +124,27 @@ public static class WindowsFeatureEngine
         if (status != NtdllInterop.StatusSuccess && status != NtdllInterop.StatusNoMoreEntries)
             return [];
 
-        if (actualCount < buffer.Length)
-            Array.Resize(ref buffer, Math.Max(0, actualCount));
+        int finalCount = Math.Min((int)actualCount, buffer.Length);
+        if (finalCount < buffer.Length)
+            Array.Resize(ref buffer, Math.Max(0, finalCount));
 
         return buffer;
+    }
+
+    public static bool TryQueryFeatureConfiguration(
+        uint featureId,
+        RtlFeatureConfigurationType configurationType,
+        out RtlFeatureConfiguration configuration)
+    {
+        ulong stamp = 0;
+        configuration = default;
+        int status = NtdllInterop.RtlQueryFeatureConfiguration(featureId, configurationType, ref stamp, out var config);
+        if (status == NtdllInterop.StatusSuccess)
+        {
+            configuration = config;
+            return true;
+        }
+        return false;
     }
 
     public static RtlFeatureConfiguration? QueryFeatureConfiguration(

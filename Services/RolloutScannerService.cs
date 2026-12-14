@@ -49,27 +49,51 @@ public static class RolloutScannerService
         var registryOverrides = WindowsFeatureEngine.ReadRegistryOverrides();
         var userLedger = UserEnabledFeatureStore.LoadAll();
 
-        var runtimeById = new Dictionary<uint, RtlFeatureConfiguration>();
-        foreach (var cfg in runtimeConfigs)
-            runtimeById[cfg.FeatureId] = cfg;
-
-        var bootById = new Dictionary<uint, RtlFeatureConfiguration>();
-        foreach (var cfg in bootConfigs)
-            bootById[cfg.FeatureId] = cfg;
-
         var regById = registryOverrides
             .GroupBy(r => r.FeatureId)
             .ToDictionary(g => g.Key, g => g.ToList());
 
         var knownLookup = KnownFeatureCatalog.BuildFeatureIdLookup();
+        var buildRolloutDefs = KnownFeatureCatalog.ForBuild(buildInfo.BuildNumber);
         int dictionaryTotal = FeatureDictionaryService.DocumentedCount;
 
-        // Merge all unique Feature IDs from Runtime, Boot, Registry, and User Ledger
+        // Merge all unique Feature IDs from Runtime, Boot, Registry, User Ledger, and Build Catalog
         var allIds = new HashSet<uint>();
-        foreach (var id in runtimeById.Keys) allIds.Add(id);
-        foreach (var id in bootById.Keys) allIds.Add(id);
+        foreach (var cfg in runtimeConfigs) allIds.Add(cfg.FeatureId);
+        foreach (var cfg in bootConfigs) allIds.Add(cfg.FeatureId);
         foreach (var id in regById.Keys) allIds.Add(id);
         foreach (var id in userLedger.Keys) allIds.Add(id);
+        foreach (var def in buildRolloutDefs)
+        {
+            foreach (var fid in def.FeatureIds)
+                allIds.Add(fid);
+        }
+
+        // Resolve the authoritative effective Runtime and Boot state for every Feature ID via
+        // RtlQueryFeatureConfiguration (the exact API Windows itself calls). RtlQueryAllFeatureConfigurations
+        // can return raw/stale base table entries or multiple priorities per ID.
+        var runtimeById = new Dictionary<uint, RtlFeatureConfiguration>(allIds.Count);
+        var bootById = new Dictionary<uint, RtlFeatureConfiguration>(allIds.Count);
+
+        // Keep highest-priority QueryAll entry as fallback only when single-ID query returns NOT_FOUND
+        foreach (var cfg in runtimeConfigs)
+        {
+            if (!runtimeById.TryGetValue(cfg.FeatureId, out var existing) || (uint)cfg.Priority >= (uint)existing.Priority)
+                runtimeById[cfg.FeatureId] = cfg;
+        }
+        foreach (var cfg in bootConfigs)
+        {
+            if (!bootById.TryGetValue(cfg.FeatureId, out var existing) || (uint)cfg.Priority >= (uint)existing.Priority)
+                bootById[cfg.FeatureId] = cfg;
+        }
+
+        foreach (var id in allIds)
+        {
+            if (WindowsFeatureEngine.TryQueryFeatureConfiguration(id, RtlFeatureConfigurationType.Runtime, out var resolvedRt))
+                runtimeById[id] = resolvedRt;
+            if (WindowsFeatureEngine.TryQueryFeatureConfiguration(id, RtlFeatureConfigurationType.Boot, out var resolvedBt))
+                bootById[id] = resolvedBt;
+        }
 
         var allFeatures = new List<LiveFeatureItem>(allIds.Count);
         var cfrFeatures = new List<LiveFeatureItem>();
@@ -124,6 +148,7 @@ public static class RolloutScannerService
                     userEntry,
                     cfrEntry,
                     regList,
+                    hasRuntime ? rt : null,
                     out string graduationReason))
             {
                 graduatedToDefault = true;
@@ -221,7 +246,7 @@ public static class RolloutScannerService
 
         // Build-matched curated rollouts with live resolved state
         var knownRollouts = new List<KnownRolloutViewModel>();
-        foreach (var def in KnownFeatureCatalog.ForBuild(buildInfo.BuildNumber))
+        foreach (var def in buildRolloutDefs)
         {
             var vm = new KnownRolloutViewModel(def);
             int enabledCount = 0;
@@ -346,6 +371,7 @@ public static class RolloutScannerService
         RegistryOverrideEntry? userEntry,
         RegistryOverrideEntry? cfrEntry,
         List<RegistryOverrideEntry>? allRegEntries,
+        RtlFeatureConfiguration? resolvedRuntime,
         out string reason)
     {
         reason = string.Empty;
@@ -358,8 +384,17 @@ public static class RolloutScannerService
         if (!userEnabledIntent)
             return false;
 
-        // Signal 1: Microsoft enabled it natively in an immutable OS priority
+        // Signal 1A: Authoritative kernel Runtime state reports it Enabled in an immutable OS priority
         // (ImageDefault=0, EKB=1, EditionOverride=3, Security=9, ImageOverride=15)
+        if (resolvedRuntime is RtlFeatureConfiguration rt &&
+            WindowsFeatureEngine.ImmutablePriorities.Contains(rt.Priority) &&
+            rt.EnabledState == RtlFeatureEnabledState.Enabled)
+        {
+            reason = $"Shipped as Windows default ({rt.Priority})";
+            return true;
+        }
+
+        // Signal 1B: Microsoft enabled it natively in an immutable OS priority in the Boot registry store
         if (allRegEntries is not null)
         {
             var nativeDefault = allRegEntries.FirstOrDefault(e =>

@@ -15,7 +15,7 @@ internal static class NtdllInterop
         RtlFeatureConfigurationType featureConfigurationType,
         ulong* changeStamp,
         RtlFeatureConfiguration* featureConfigurations,
-        ref int featureConfigurationCount);
+        ref nuint featureConfigurationCount);
 
     [DllImport("ntdll.dll")]
     public static extern int RtlQueryFeatureConfiguration(
