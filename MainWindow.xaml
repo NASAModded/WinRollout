@@ -210,6 +210,24 @@
 
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                     <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Allow Microsoft to override anything it wants" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="When On, features use Service (4) priority so Windows Update and Microsoft CFR can freely update, reset, or disable them anytime—and any existing User (8) overrides are moved down to Service (4). When Off, features use User (8) priority to resist normal CFR resets."
+                                                   TextWrapping="Wrap"
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AllowMicrosoftOverrideToggle"
+                                                  Grid.Column="1"
+                                                  OnContent="On"
+                                                  OffContent="Off"
+                                                  IsOn="True"
+                                                  Toggled="OnAllowMicrosoftOverrideToggled" />
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
                                         <TextBlock Text="Write Priority Mode" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                         <TextBlock Text="Service (4) matches Windows Controlled Feature Rollout natively. User (8) creates a user-level override."
                                                    Style="{StaticResource CaptionTextBlockStyle}"

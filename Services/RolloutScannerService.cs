@@ -464,6 +464,68 @@ public static class RolloutScannerService
         return WindowsFeatureEngine.ApplyUpdates(updates, applyRuntime: true, persistBoot: true);
     }
 
+    /// <summary>
+    /// Converts any existing User/Policy/Test (Priority 8/10/12) overrides down to Service (Priority 4)
+    /// so Microsoft Windows Update / CFR can freely override, update, or disable them anytime.
+    /// </summary>
+    public static FeatureApplyResult ConvertUserOverridesToServicePriority(RolloutScanReport report)
+    {
+        var highPriorityOverrides = report.RawRegistryOverrides
+            .Where(r => r.Priority is RtlFeatureConfigurationPriority.User
+                     or RtlFeatureConfigurationPriority.UserPolicy
+                     or RtlFeatureConfigurationPriority.Test)
+            .ToList();
+
+        if (highPriorityOverrides.Count == 0)
+            return new FeatureApplyResult(true, 0, false, "All features are already at Microsoft-overridable priority.");
+
+        var resetUpdates = highPriorityOverrides.Select(r => new RtlFeatureConfigurationUpdate
+        {
+            FeatureId = r.FeatureId,
+            Priority = r.Priority,
+            Operation = RtlFeatureConfigurationOperation.ResetState
+        }).ToList();
+
+        var serviceUpdates = highPriorityOverrides
+            .GroupBy(r => r.FeatureId)
+            .Select(g => g.OrderByDescending(x => (uint)x.Priority).First())
+            .Select(r => new RtlFeatureConfigurationUpdate
+            {
+                FeatureId = r.FeatureId,
+                Priority = RtlFeatureConfigurationPriority.Service,
+                EnabledState = r.EnabledState,
+                EnabledStateOptions = r.EnabledStateOptions,
+                Variant = r.Variant,
+                VariantPayloadKind = r.VariantPayloadKind,
+                VariantPayload = r.VariantPayload,
+                Operation = r.Variant > 0
+                    ? RtlFeatureConfigurationOperation.FeatureState | RtlFeatureConfigurationOperation.VariantState
+                    : RtlFeatureConfigurationOperation.FeatureState
+            }).ToList();
+
+        var resetRes = WindowsFeatureEngine.ApplyUpdates(resetUpdates, applyRuntime: true, persistBoot: true);
+        if (!resetRes.Succeeded)
+            return resetRes;
+
+        var applyRes = WindowsFeatureEngine.ApplyUpdates(serviceUpdates, applyRuntime: true, persistBoot: true);
+        if (applyRes.Succeeded)
+        {
+            UserEnabledFeatureStore.RecordUpdates(
+                serviceUpdates,
+                "Microsoft-Overridable (Service)",
+                report.CfrRegistryLookup,
+                report.BuildInfo.FullBuildString);
+        }
+
+        return new FeatureApplyResult(
+            applyRes.Succeeded,
+            applyRes.RuntimeNtStatus,
+            applyRes.BootStoreUpdated,
+            applyRes.Succeeded
+                ? $"Moved {serviceUpdates.Count} user {(serviceUpdates.Count == 1 ? "override" : "overrides")} to Service (4) priority so Microsoft can override them anytime."
+                : applyRes.Message);
+    }
+
     public static FeatureApplyResult EnableAllHeldBackCfr(
         RolloutScanReport report,
         RtlFeatureConfigurationPriority targetPriority = RtlFeatureConfigurationPriority.Service)

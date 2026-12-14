@@ -16,6 +16,7 @@ public sealed partial class MainWindow : Window
 {
     private RolloutScanReport? _report;
     private UpdateCheckResult? _pendingUpdate;
+    private WinRolloutSettings _settings = new();
     private bool _suppressToggleEvents;
     private string? _lastGraduatedKey;
     private RtlFeatureConfigurationPriority _selectedPriority = RtlFeatureConfigurationPriority.Service;
@@ -30,6 +31,16 @@ public sealed partial class MainWindow : Window
 
         ConfigureWindowSize(1160, 760);
         UpdateElevationBadge();
+
+        _settings = AppSettingsService.Load();
+        _suppressToggleEvents = true;
+        AllowMicrosoftOverrideToggle.IsOn = _settings.AllowMicrosoftOverride;
+        _selectedPriority = _settings.AllowMicrosoftOverride
+            ? RtlFeatureConfigurationPriority.Service
+            : RtlFeatureConfigurationPriority.User;
+        PriorityModeCombo.SelectedIndex = _settings.AllowMicrosoftOverride ? 0 : 1;
+        _suppressToggleEvents = false;
+
         AppVersionStatusText.Text = $"WinRollout v{AutoUpdateService.CurrentVersionText} · GitHub Auto-Update enabled ({AutoUpdateService.RepoOwner}/{AutoUpdateService.RepoName})";
 
         _ = RefreshScanAsync();
@@ -172,13 +183,74 @@ public sealed partial class MainWindow : Window
         BackupPanel.Visibility = tag == "backup" ? Visibility.Visible : Visibility.Collapsed;
     }
 
+    private async void OnAllowMicrosoftOverrideToggled(object sender, RoutedEventArgs e)
+    {
+        if (_suppressToggleEvents)
+            return;
+
+        bool allow = AllowMicrosoftOverrideToggle.IsOn;
+        _settings.AllowMicrosoftOverride = allow;
+        AppSettingsService.Save(_settings);
+
+        _suppressToggleEvents = true;
+        _selectedPriority = allow
+            ? RtlFeatureConfigurationPriority.Service
+            : RtlFeatureConfigurationPriority.User;
+        PriorityModeCombo.SelectedIndex = allow ? 0 : 1;
+        _suppressToggleEvents = false;
+
+        if (allow)
+        {
+            if (_report is not null && _report.RawRegistryOverrides.Any(r =>
+                    r.Priority is RtlFeatureConfigurationPriority.User
+                               or RtlFeatureConfigurationPriority.UserPolicy
+                               or RtlFeatureConfigurationPriority.Test))
+            {
+                if (!EnsureElevatedOrPrompt())
+                    return;
+
+                var reportSnapshot = _report;
+                var result = await Task.Run(() => RolloutScannerService.ConvertUserOverridesToServicePriority(reportSnapshot));
+                ShowStatus(result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error,
+                    result.Succeeded ? "Microsoft override allowed" : "Could not migrate user overrides",
+                    result.Message);
+                await RefreshScanAsync();
+            }
+            else
+            {
+                ShowStatus(InfoBarSeverity.Success,
+                    "Microsoft override allowed",
+                    "Features will be written at Service (4) priority so Microsoft Windows Update & CFR can override or disable anything it wants.");
+            }
+        }
+        else
+        {
+            ShowStatus(InfoBarSeverity.Informational,
+                "Sticky User (8) priority enabled",
+                "Newly enabled features will use User (8) priority so normal Microsoft CFR updates won't overwrite them (emergency Security/ImageOverride kill-switches still apply).");
+        }
+    }
+
     private void OnPriorityModeChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (_suppressToggleEvents)
+            return;
+
         if (PriorityModeCombo?.SelectedItem is ComboBoxItem item &&
             item.Tag is string tag &&
             uint.TryParse(tag, out uint prio))
         {
             _selectedPriority = (RtlFeatureConfigurationPriority)prio;
+            bool allow = _selectedPriority == RtlFeatureConfigurationPriority.Service;
+            _settings.AllowMicrosoftOverride = allow;
+            AppSettingsService.Save(_settings);
+
+            if (AllowMicrosoftOverrideToggle is not null)
+            {
+                _suppressToggleEvents = true;
+                AllowMicrosoftOverrideToggle.IsOn = allow;
+                _suppressToggleEvents = false;
+            }
         }
     }
 
