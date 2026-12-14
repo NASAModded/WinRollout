@@ -145,7 +145,7 @@ public sealed partial class MainWindow : Window
             : "All Detected CFR Features Enabled";
         EnableAllCfrButton.IsEnabled = report.CfrHeldBackCount > 0;
 
-        KnownSubtitleText.Text = $"{report.KnownRollouts.Count} known gradual rollout features matched to {b.FriendlyOsName} {b.DisplayVersion} (Build {b.BuildNumber}).";
+        KnownSubtitleText.Text = $"{report.KnownRollouts.Count} available rollout {(report.KnownRollouts.Count == 1 ? "feature" : "features")} not yet enabled on {b.FriendlyOsName} {b.DisplayVersion} (Build {b.BuildNumber}).";
         CfrSummaryText.Text = $"{report.CfrTotalCount:N0} Priority 4 (Service) CFR flags detected ({report.CfrEnabledCount:N0} enabled, {report.CfrHeldBackCount:N0} held back).";
 
         _suppressToggleEvents = true;
@@ -414,17 +414,9 @@ public sealed partial class MainWindow : Window
             return;
 
         string query = KnownSearchBox?.Text?.Trim() ?? string.Empty;
-        int stateIdx = KnownStateCombo?.SelectedIndex ?? 0;
         string? category = (KnownCategoryCombo?.SelectedItem as ComboBoxItem)?.Content as string;
 
-        IEnumerable<KnownRolloutViewModel> items = _report.KnownRollouts;
-
-        items = stateIdx switch
-        {
-            0 => items.Where(x => !x.IsEnabled),
-            2 => items.Where(x => x.IsEnabled),
-            _ => items
-        };
+        IEnumerable<KnownRolloutViewModel> items = _report.KnownRollouts.Where(x => !x.IsEnabled);
 
         if (!string.IsNullOrWhiteSpace(category) && category != "All Categories")
             items = items.Where(x => string.Equals(x.Category, category, StringComparison.OrdinalIgnoreCase));
@@ -438,6 +430,8 @@ public sealed partial class MainWindow : Window
         }
 
         KnownListView.ItemsSource = items.ToList();
+        KnownEmptyState.Visibility = _report.KnownRollouts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        KnownListView.Visibility = _report.KnownRollouts.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private async void OnKnownEnableClicked(object sender, RoutedEventArgs e)

@@ -385,16 +385,11 @@
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
 
-                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
                         <TextBox x:Name="KnownSearchBox"
-                                 PlaceholderText="Search rollout features by name, description, or Feature ID..."
+                                 PlaceholderText="Search available rollout features by name, description, or Feature ID..."
                                  TextChanged="OnKnownFilterChanged" />
-                        <ComboBox x:Name="KnownStateCombo" Grid.Column="1" Width="190" SelectedIndex="0" SelectionChanged="OnKnownFilterChanged">
-                            <ComboBoxItem Content="Available to Enable" />
-                            <ComboBoxItem Content="All for This Build" />
-                            <ComboBoxItem Content="Already Enabled" />
-                        </ComboBox>
-                        <ComboBox x:Name="KnownCategoryCombo" Grid.Column="2" Width="175" SelectedIndex="0" SelectionChanged="OnKnownFilterChanged">
+                        <ComboBox x:Name="KnownCategoryCombo" Grid.Column="1" Width="190" SelectedIndex="0" SelectionChanged="OnKnownFilterChanged">
                             <ComboBoxItem Content="All Categories" />
                             <ComboBoxItem Content="Start &amp; Taskbar" />
                             <ComboBoxItem Content="File Explorer" />
@@ -402,8 +397,18 @@
                             <ComboBoxItem Content="Shell &amp; Lock Screen" />
                             <ComboBoxItem Content="Rollout Core" />
                         </ComboBox>
-                        <Button Grid.Column="3" Content="Refresh" Click="OnRefreshClicked" />
+                        <Button Grid.Column="2" Content="Refresh" Click="OnRefreshClicked" />
                     </Grid>
+
+                    <Border x:Name="KnownEmptyState" Grid.Row="2" Style="{StaticResource CardBorderStyle}" VerticalAlignment="Top" Visibility="Collapsed">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="All build rollouts are already enabled" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Every curated rollout feature for your current Windows 11 build is already active. You can manage features you enabled yourself in My Enabled Features."
+                                       TextWrapping="Wrap"
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </Border>
 
                     <ListView x:Name="KnownListView" Grid.Row="2" SelectionMode="None">
                         <ListView.ItemContainerStyle>

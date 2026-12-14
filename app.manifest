@@ -5,9 +5,8 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">
-        <!-- Launch asInvoker so inspecting your build & active features works immediately;
-             the app offers one-click elevation when applying kernel/boot feature changes. -->
-        <requestedExecutionLevel level="asInvoker" uiAccess="false" />
+        <!-- Always launch elevated so WinRollout can immediately apply Runtime & Boot feature changes. -->
+        <requestedExecutionLevel level="requireAdministrator" uiAccess="false" />
       </requestedPrivileges>
     </security>
   </trustInfo>

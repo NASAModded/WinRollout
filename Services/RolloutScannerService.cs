@@ -259,7 +259,14 @@ public static class RolloutScannerService
             }
 
             if (enabledCount == def.FeatureIds.Length && def.FeatureIds.Length > 0)
+            {
                 resolvedState = RtlFeatureEnabledState.Enabled;
+            }
+            else if (resolvedState == RtlFeatureEnabledState.Enabled)
+            {
+                // Partially enabled multi-ID rollout: keep available to finish enabling
+                resolvedState = RtlFeatureEnabledState.Default;
+            }
 
             vm.EnabledCount = enabledCount;
             vm.IsPresentInKernel = anyInKernel;
@@ -268,16 +275,17 @@ public static class RolloutScannerService
             vm.EffectivePriority = topPriority;
             vm.EffectiveState = resolvedState;
 
-            knownRollouts.Add(vm);
+            // Hide features that are already enabled from Build Rollouts
+            if (!vm.IsEnabled)
+                knownRollouts.Add(vm);
         }
 
         if (graduatedIdsToRemoveFromLedger.Count > 0)
             UserEnabledFeatureStore.RemoveFeatures(graduatedIdsToRemoveFromLedger);
 
-        // Sort build-matched rollouts: not-yet-enabled & held-back CFR features FIRST
+        // Sort available build-matched rollouts: held-back CFR features FIRST
         knownRollouts = knownRollouts
-            .OrderBy(r => r.IsEnabled)
-            .ThenByDescending(r => r.IsPresentInCfr)
+            .OrderByDescending(r => r.IsPresentInCfr)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
