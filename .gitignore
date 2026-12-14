@@ -1,0 +1,14 @@
+# Build & output folders
+bin/
+obj/
+dist/
+*.log
+*.user
+*.suo
+*.pdb
+
+# IDE & OS files
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini

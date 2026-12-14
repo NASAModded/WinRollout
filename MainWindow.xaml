@@ -1,0 +1,696 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="WinRollout.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:models="using:WinRollout.Models"
+    xmlns:services="using:WinRollout.Services"
+    Title="WinRollout — Windows Gradual Rollout Manager">
+
+    <Grid RowDefinitions="48,*">
+        <!-- Custom Fluent Title Bar -->
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Padding="16,0,148,0" VerticalAlignment="Stretch">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <FontIcon Glyph="&#xE945;" FontSize="16" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                <TextBlock Text="WinRollout" Style="{StaticResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                <TextBlock x:Name="TitleBarBuildText"
+                           Text="Detecting build..."
+                           Style="{StaticResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center" />
+            </StackPanel>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <Border x:Name="ElevationBadge" Style="{StaticResource BadgeBorderStyle}">
+                    <TextBlock x:Name="ElevationBadgeText" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                </Border>
+                <Button x:Name="ElevateTitleBarButton"
+                        Content="Restart as Admin"
+                        Click="OnElevateClicked"
+                        Visibility="Collapsed"
+                        Padding="10,4"
+                        FontSize="12" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Main Navigation Shell -->
+        <NavigationView
+            x:Name="NavView"
+            Grid.Row="1"
+            IsBackButtonVisible="Collapsed"
+            IsSettingsVisible="False"
+            PaneDisplayMode="Left"
+            OpenPaneLength="236"
+            SelectionChanged="OnNavSelectionChanged">
+
+            <NavigationView.MenuItems>
+                <NavigationViewItem x:Name="NavOverview" Content="Overview" Tag="overview" IsSelected="True">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE80F;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavMine" Content="My Enabled Features" Tag="mine">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE73E;" />
+                    </NavigationViewItem.Icon>
+                    <NavigationViewItem.InfoBadge>
+                        <InfoBadge x:Name="NavMineBadge" Value="0" Visibility="Collapsed" />
+                    </NavigationViewItem.InfoBadge>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavKnown" Content="Build Rollouts" Tag="known">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE734;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavCfr" Content="Live CFR Store" Tag="cfr">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE895;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavAll" Content="Kernel &amp; Custom ID" Tag="all">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE90F;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem x:Name="NavBackup" Content="Backup &amp; Restore" Tag="backup">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE74E;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
+            </NavigationView.MenuItems>
+
+            <Grid RowDefinitions="Auto,*" Padding="24,12,24,20">
+                <!-- Global Feedback InfoBar -->
+                <InfoBar
+                    x:Name="StatusInfoBar"
+                    Grid.Row="0"
+                    IsOpen="False"
+                    IsClosable="True"
+                    Margin="0,0,0,12" />
+
+                <!-- 1. OVERVIEW PANEL -->
+                <ScrollViewer x:Name="OverviewPanel" Grid.Row="1" Visibility="Visible">
+                    <StackPanel Spacing="16" MaxWidth="1040" HorizontalAlignment="Stretch">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="Windows Gradual Rollout Overview" Style="{StaticResource TitleTextBlockStyle}" />
+                                <TextBlock Text="Live kernel and boot feature store inspection using native ntdll.dll Feature Management APIs."
+                                           Style="{StaticResource BodyTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Button Grid.Column="1" Content="Rescan System" Click="OnRefreshClicked" VerticalAlignment="Center" />
+                        </Grid>
+
+                        <!-- Build Detection Card -->
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="8">
+                                <StackPanel Spacing="4">
+                                    <TextBlock x:Name="OverviewOsTitle" Text="Windows 11" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                    <TextBlock x:Name="OverviewBuildDetails"
+                                               Text="Scanning..."
+                                               Style="{StaticResource BodyTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+                                    <TextBlock Text="Kernel Change Stamp" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" />
+                                    <TextBlock x:Name="OverviewChangeStamp" Text="0" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Right" />
+                                </StackPanel>
+                                <TextBlock x:Name="OverviewBuildLab"
+                                           Grid.Row="1" Grid.ColumnSpan="2"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Live Stat Cards -->
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Grid.Column="0" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="CFR Rollouts Staged" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="StatCfrTotal" Text="0" Style="{StaticResource TitleLargeTextBlockStyle}" />
+                                    <TextBlock Text="Priority 4 (Service)" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="1" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Already Enabled" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="StatCfrEnabled" Text="0" Style="{StaticResource TitleLargeTextBlockStyle}" Foreground="{ThemeResource SystemFillColorSuccessBrush}" />
+                                    <TextBlock Text="Active on this PC" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="2" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Held Back (Waiting)" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="StatCfrHeldBack" Text="0" Style="{StaticResource TitleLargeTextBlockStyle}" Foreground="{ThemeResource SystemFillColorCautionBrush}" />
+                                    <TextBlock Text="Ready to unlock now" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Grid.Column="3" Style="{StaticResource CardBorderStyle}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="Total Kernel Features" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="StatKernelTotal" Text="0" Style="{StaticResource TitleLargeTextBlockStyle}" />
+                                    <TextBlock x:Name="StatUserOverrides" Text="0 user overrides" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+
+                        <!-- Auto-Update Available Card (hidden until a newer GitHub release is detected) -->
+                        <Border x:Name="UpdateAvailableCard" Style="{StaticResource CardBorderStyle}" Visibility="Collapsed">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock x:Name="UpdateAvailableTitle"
+                                                   Text="WinRollout Update Available"
+                                                   Style="{StaticResource SubtitleTextBlockStyle}" />
+                                        <TextBlock x:Name="UpdateAvailableSubtitle"
+                                                   TextWrapping="Wrap"
+                                                   Style="{StaticResource BodyTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Button x:Name="InstallUpdateButton"
+                                                Style="{StaticResource AccentButtonStyle}"
+                                                Content="Download &amp; Install Update"
+                                                Click="OnInstallUpdateClicked" />
+                                        <Button Content="Release Notes" Click="OnOpenReleasePageClicked" />
+                                    </StackPanel>
+                                </Grid>
+                                <ProgressBar x:Name="UpdateDownloadProgress"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="0"
+                                             Visibility="Collapsed" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Immediate Rollout Actions Card -->
+                        <Border Style="{StaticResource CardBorderStyle}">
+                            <StackPanel Spacing="14">
+                                <TextBlock Text="Immediate Rollout Activation" Style="{StaticResource SubtitleTextBlockStyle}" />
+                                <TextBlock Text="Changes are written to both the live kernel Runtime store (for immediate effect) and the obfuscated Boot registry store (so they persist across reboots just like Windows Servicing)."
+                                           TextWrapping="Wrap"
+                                           Style="{StaticResource BodyTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Write Priority Mode" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="Service (4) matches Windows Controlled Feature Rollout natively. User (8) creates a user-level override."
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="PriorityModeCombo" Grid.Column="1" Width="260" SelectedIndex="0" SelectionChanged="OnPriorityModeChanged">
+                                        <ComboBoxItem Content="Service (4) — Native Windows CFR" Tag="4" />
+                                        <ComboBoxItem Content="User (8) — User Override" Tag="8" />
+                                    </ComboBox>
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Get the latest updates as soon as they're available" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                        <TextBlock Text="Windows Update Continuous Innovation opt-in (IsContinuousInnovationOptedIn)."
+                                                   Style="{StaticResource CaptionTextBlockStyle}"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ContinuousInnovationToggle"
+                                                  Grid.Column="1"
+                                                  OnContent="On"
+                                                  OffContent="Off"
+                                                  Toggled="OnContinuousInnovationToggled" />
+                                </Grid>
+
+                                <MenuFlyoutSeparator />
+
+                                <StackPanel Orientation="Horizontal" Spacing="10">
+                                    <Button x:Name="EnableAllCfrButton"
+                                            Style="{StaticResource AccentButtonStyle}"
+                                            Content="Enable All Held-Back CFR Features"
+                                            Click="OnEnableAllHeldBackClicked" />
+                                    <Button Content="Quick Backup Now" Click="OnQuickBackupClicked" />
+                                    <Button Content="Restart Explorer (Refresh Shell)" Click="OnRestartExplorerClicked" />
+                                    <Button x:Name="UpdateDictionaryButton" Content="Update Online Names" Click="OnUpdateDictionaryClicked" />
+                                    <Button x:Name="CheckUpdatesButton" Content="Check for Updates" Click="OnCheckUpdatesClicked" />
+                                </StackPanel>
+
+                                <TextBlock x:Name="DictionaryStatusText"
+                                           Text="Loading documented feature names..."
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                <TextBlock x:Name="AppVersionStatusText"
+                                           Text="WinRollout v1.0.0 · GitHub Auto-Update enabled (NASAModded/WinRollout)"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- 1B. MY ENABLED FEATURES PANEL -->
+                <Grid x:Name="MinePanel" Grid.Row="1" Visibility="Collapsed" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="12">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="My Enabled Features" Style="{StaticResource TitleTextBlockStyle}" />
+                            <TextBlock x:Name="MineSummaryText"
+                                       Text="Features you enabled via WinRollout plus any live User/Policy/Test overrides detected on this PC. Features Microsoft officially rolls out automatically graduate back to Windows Default."
+                                       TextWrapping="Wrap"
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="ResetAllMineButton"
+                                    Content="Reset All My Features"
+                                    Click="OnResetAllMineClicked" />
+                            <Button Content="Refresh" Click="OnRefreshClicked" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Automatic Microsoft rollout graduation notice -->
+                    <Border x:Name="GraduatedBanner" Grid.Row="1" Style="{StaticResource CardBorderStyle}" Padding="14,10" Visibility="Collapsed">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="3">
+                                <TextBlock x:Name="GraduatedBannerTitle"
+                                           Text="Graduated to Windows Default"
+                                           Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock x:Name="GraduatedBannerText"
+                                           TextWrapping="Wrap"
+                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </StackPanel>
+                            <Button x:Name="CleanupGraduatedButton"
+                                    Grid.Column="1"
+                                    VerticalAlignment="Center"
+                                    Style="{StaticResource AccentButtonStyle}"
+                                    Content="Clean Up Redundant Overrides"
+                                    Visibility="Collapsed"
+                                    Click="OnCleanupGraduatedClicked" />
+                        </Grid>
+                    </Border>
+
+                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBox x:Name="MineSearchBox"
+                                 PlaceholderText="Search your enabled features by name, symbol, or Feature ID..."
+                                 TextChanged="OnMineFilterChanged" />
+                        <ComboBox x:Name="MineFilterCombo" Grid.Column="1" Width="170" SelectedIndex="0" SelectionChanged="OnMineFilterChanged">
+                            <ComboBoxItem Content="All My Changes" />
+                            <ComboBoxItem Content="Enabled Only" />
+                            <ComboBoxItem Content="Disabled Only" />
+                        </ComboBox>
+                    </Grid>
+
+                    <!-- Empty state when user hasn't enabled any features yet -->
+                    <Border x:Name="MineEmptyState" Grid.Row="3" Style="{StaticResource CardBorderStyle}" VerticalAlignment="Top" Visibility="Collapsed">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="No self-enabled features yet" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Any feature you enable in Build Rollouts, Live CFR Store, or Kernel &amp; Custom ID—as well as any existing Priority 8 User overrides—will appear here separately. When Microsoft officially rolls out a feature you enabled, WinRollout automatically removes it from this list and treats it as a Windows Default."
+                                       TextWrapping="Wrap"
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button Content="Browse Build Rollouts" Style="{StaticResource AccentButtonStyle}" Click="OnJumpToKnownClicked" />
+                                <Button Content="Browse Held-Back CFR" Click="OnJumpToHeldBackClicked" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <ListView x:Name="MineListView" Grid.Row="3" SelectionMode="None">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0,3" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:LiveFeatureItem">
+                                <Border Style="{StaticResource CardBorderStyle}" Padding="14,10">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Spacing="3">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{x:Bind DisplayTitle}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" Style="{StaticResource BadgeBorderStyle}">
+                                                    <TextBlock Text="{x:Bind StateLabel}" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{x:Bind SymbolSubtitle}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="14">
+                                                <TextBlock Text="{x:Bind OriginBadgeText}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Priority: " /><Run Text="{x:Bind PriorityLabel}" />
+                                                </TextBlock>
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Flight: " /><Run Text="{x:Bind FlightLabel}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Button Content="Enable" Tag="{x:Bind}" Click="OnLiveEnableClicked" />
+                                            <Button Content="Disable" Tag="{x:Bind}" Click="OnLiveDisableClicked" />
+                                            <Button Content="Reset" Tag="{x:Bind}" Click="OnMineResetClicked" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+
+                <!-- 2. BUILD-MATCHED KNOWN ROLLOUTS PANEL -->
+                <Grid x:Name="KnownPanel" Grid.Row="1" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Build-Matched Gradual Rollouts" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock x:Name="KnownSubtitleText"
+                                   Text="Known Windows 11 gradual rollout features compatible with your detected build."
+                                   Style="{StaticResource BodyTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                        <TextBox x:Name="KnownSearchBox"
+                                 PlaceholderText="Search rollout features by name, description, or Feature ID..."
+                                 TextChanged="OnKnownFilterChanged" />
+                        <ComboBox x:Name="KnownStateCombo" Grid.Column="1" Width="190" SelectedIndex="0" SelectionChanged="OnKnownFilterChanged">
+                            <ComboBoxItem Content="Available to Enable" />
+                            <ComboBoxItem Content="All for This Build" />
+                            <ComboBoxItem Content="Already Enabled" />
+                        </ComboBox>
+                        <ComboBox x:Name="KnownCategoryCombo" Grid.Column="2" Width="175" SelectedIndex="0" SelectionChanged="OnKnownFilterChanged">
+                            <ComboBoxItem Content="All Categories" />
+                            <ComboBoxItem Content="Start &amp; Taskbar" />
+                            <ComboBoxItem Content="File Explorer" />
+                            <ComboBoxItem Content="Settings &amp; System" />
+                            <ComboBoxItem Content="Shell &amp; Lock Screen" />
+                            <ComboBoxItem Content="Rollout Core" />
+                        </ComboBox>
+                        <Button Grid.Column="3" Content="Refresh" Click="OnRefreshClicked" />
+                    </Grid>
+
+                    <ListView x:Name="KnownListView" Grid.Row="2" SelectionMode="None">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0,4" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:KnownRolloutViewModel">
+                                <Border Style="{StaticResource CardBorderStyle}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                        <StackPanel Spacing="4">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" Style="{StaticResource BadgeBorderStyle}">
+                                                    <TextBlock Text="{x:Bind Category}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" Style="{StaticResource BadgeBorderStyle}">
+                                                    <TextBlock Text="{x:Bind StatusBadgeText, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{x:Bind Description}"
+                                                       TextWrapping="Wrap"
+                                                       Style="{StaticResource BodyTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,4,0,0">
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}">
+                                                    <Run Text="IDs: " /><Run Text="{x:Bind FeatureIdsText}" />
+                                                </TextBlock>
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorTertiaryBrush}">
+                                                    <Run Text="Priority: " /><Run Text="{x:Bind PriorityText, Mode=OneWay}" />
+                                                </TextBlock>
+                                                <TextBlock Text="{x:Bind ApplyHint}"
+                                                           Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Button Content="Enable"
+                                                    Tag="{x:Bind}"
+                                                    IsEnabled="{x:Bind CanEnable, Mode=OneWay}"
+                                                    Click="OnKnownEnableClicked"
+                                                    Style="{StaticResource AccentButtonStyle}" />
+                                            <Button Content="Reset"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnKnownResetClicked" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+
+                <!-- 3. LIVE CFR STORE PANEL -->
+                <Grid x:Name="CfrPanel" Grid.Row="1" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Live Controlled Feature Rollout (CFR) Store" Style="{StaticResource TitleTextBlockStyle}" />
+                            <TextBlock x:Name="CfrSummaryText"
+                                       Text="Actual Priority 4 (Service) gradual rollout flags detected directly on this Windows installation."
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <Button Grid.Column="1"
+                                Style="{StaticResource AccentButtonStyle}"
+                                Content="Enable All Held-Back"
+                                Click="OnEnableAllHeldBackClicked"
+                                VerticalAlignment="Center" />
+                    </Grid>
+
+                    <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                        <TextBox x:Name="CfrSearchBox"
+                                 PlaceholderText="Filter by Feature ID, Flight ID (e.g. FX:...), or known name..."
+                                 TextChanged="OnCfrFilterChanged" />
+                        <ComboBox x:Name="CfrStateFilterCombo" Grid.Column="1" Width="215" SelectedIndex="0" SelectionChanged="OnCfrFilterChanged">
+                            <ComboBoxItem Content="Held Back (Ready to Enable)" />
+                            <ComboBoxItem Content="All CFR Entries" />
+                            <ComboBoxItem Content="Already Enabled" />
+                            <ComboBoxItem Content="Documented Only" />
+                        </ComboBox>
+                        <Button Grid.Column="2" Content="Refresh" Click="OnRefreshClicked" />
+                    </Grid>
+
+                    <ListView x:Name="CfrListView" Grid.Row="2" SelectionMode="None">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0,3" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:LiveFeatureItem">
+                                <Border Style="{StaticResource CardBorderStyle}" Padding="14,10">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Spacing="3">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{x:Bind DisplayTitle}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" Style="{StaticResource BadgeBorderStyle}">
+                                                    <TextBlock Text="{x:Bind StateLabel}" Style="{StaticResource CaptionTextBlockStyle}" FontWeight="SemiBold" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{x:Bind SymbolSubtitle}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="14">
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Flight: " /><Run Text="{x:Bind FlightLabel}" />
+                                                </TextBlock>
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Priority: " /><Run Text="{x:Bind PriorityLabel}" />
+                                                </TextBlock>
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Variant: " /><Run Text="{x:Bind VariantLabel}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Button Content="Enable"
+                                                    Tag="{x:Bind}"
+                                                    IsEnabled="{x:Bind CanEnable}"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    Click="OnLiveEnableClicked" />
+                                            <Button Content="Reset" Tag="{x:Bind}" Click="OnLiveResetClicked" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+
+                <!-- 4. ALL KERNEL FEATURES & CUSTOM ID PANEL -->
+                <Grid x:Name="AllPanel" Grid.Row="1" Visibility="Collapsed" RowDefinitions="Auto,Auto,Auto,*" RowSpacing="12">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Kernel Feature Inspector &amp; Custom Feature IDs" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="Apply any Windows Feature ID immediately to Runtime and Boot stores, or inspect every live kernel feature."
+                                   Style="{StaticResource BodyTextBlockStyle}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+
+                    <!-- Custom Feature ID Action Bar -->
+                    <Border Grid.Row="1" Style="{StaticResource CardBorderStyle}">
+                        <Grid ColumnDefinitions="*,110,Auto,Auto,Auto" ColumnSpacing="8">
+                            <TextBox x:Name="CustomIdsBox"
+                                     Header="Feature ID(s) (comma or space separated)"
+                                     PlaceholderText="e.g. 48433719, 47205210" />
+                            <TextBox x:Name="CustomVariantBox"
+                                     Grid.Column="1"
+                                     Header="Variant"
+                                     Text="0" />
+                            <Button Grid.Column="2" Content="Enable" Style="{StaticResource AccentButtonStyle}" Click="OnCustomEnableClicked" VerticalAlignment="Bottom" />
+                            <Button Grid.Column="3" Content="Disable" Click="OnCustomDisableClicked" VerticalAlignment="Bottom" />
+                            <Button Grid.Column="4" Content="Reset" Click="OnCustomResetClicked" VerticalAlignment="Bottom" />
+                        </Grid>
+                    </Border>
+
+                    <!-- Search All Kernel Features -->
+                    <Grid Grid.Row="2" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                        <TextBox x:Name="AllSearchBox"
+                                 PlaceholderText="Search all kernel features by Feature ID, Flight ID, or Name..."
+                                 TextChanged="OnAllFilterChanged" />
+                        <ComboBox x:Name="AllFilterCombo" Grid.Column="1" Width="205" SelectedIndex="0" SelectionChanged="OnAllFilterChanged">
+                            <ComboBoxItem Content="Not Enabled (Available)" />
+                            <ComboBoxItem Content="All States" />
+                            <ComboBoxItem Content="Already Enabled" />
+                            <ComboBoxItem Content="User Overrides" />
+                        </ComboBox>
+                        <TextBlock x:Name="AllCountText" Grid.Column="2" VerticalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Grid>
+
+                    <ListView x:Name="AllListView" Grid.Row="3" SelectionMode="None">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0,3" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="models:LiveFeatureItem">
+                                <Border Style="{StaticResource CardBorderStyle}" Padding="14,8">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <TextBlock Text="{x:Bind DisplayTitle}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                                <Border Background="{ThemeResource ControlFillColorSecondaryBrush}" Style="{StaticResource BadgeBorderStyle}">
+                                                    <TextBlock Text="{x:Bind StateLabel}" Style="{StaticResource CaptionTextBlockStyle}" />
+                                                </Border>
+                                            </StackPanel>
+                                            <TextBlock Text="{x:Bind SymbolSubtitle}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                                            <StackPanel Orientation="Horizontal" Spacing="14">
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Priority: " /><Run Text="{x:Bind PriorityLabel}" />
+                                                </TextBlock>
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Flight: " /><Run Text="{x:Bind FlightLabel}" />
+                                                </TextBlock>
+                                                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Variant: " /><Run Text="{x:Bind VariantLabel}" />
+                                                </TextBlock>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Button Content="Enable"
+                                                    Tag="{x:Bind}"
+                                                    IsEnabled="{x:Bind CanEnable}"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    Click="OnLiveEnableClicked" />
+                                            <Button Content="Reset" Tag="{x:Bind}" Click="OnLiveResetClicked" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+
+                <!-- 5. BACKUP & RESTORE PANEL -->
+                <Grid x:Name="BackupPanel" Grid.Row="1" Visibility="Collapsed" RowDefinitions="Auto,Auto,*" RowSpacing="12">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="Backup &amp; Restore Feature Overrides" Style="{StaticResource TitleTextBlockStyle}" />
+                            <TextBlock Text="Create instant one-click backups inside WinRollout before enabling features, and restore any snapshot anytime."
+                                       TextWrapping="Wrap"
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Content="Backup Now" Style="{StaticResource AccentButtonStyle}" Click="OnQuickBackupClicked" />
+                            <Button Content="Export File..." Click="OnExportBackupClicked" />
+                            <Button Content="Import File..." Click="OnImportBackupClicked" />
+                        </StackPanel>
+                    </Grid>
+
+                    <TextBlock x:Name="BackupCountText"
+                               Grid.Row="1"
+                               Text="Saved In-App Backups"
+                               Style="{StaticResource BodyStrongTextBlockStyle}" />
+
+                    <Border x:Name="BackupEmptyState" Grid.Row="2" Style="{StaticResource CardBorderStyle}" VerticalAlignment="Top" Visibility="Collapsed">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="No in-app backups saved yet" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Press 'Backup Now' to save a snapshot of your current Windows feature overrides in one click. No file picker required."
+                                       TextWrapping="Wrap"
+                                       Style="{StaticResource BodyTextBlockStyle}"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Button Content="Backup Now" Style="{StaticResource AccentButtonStyle}" Click="OnQuickBackupClicked" />
+                        </StackPanel>
+                    </Border>
+
+                    <ListView x:Name="BackupsListView" Grid.Row="2" SelectionMode="None">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0,3" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="services:SavedBackupSummary">
+                                <Border Style="{StaticResource CardBorderStyle}" Padding="14,10">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="{x:Bind Title}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                            <TextBlock Text="{x:Bind Subtitle}"
+                                                       Style="{StaticResource CaptionTextBlockStyle}"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Button Content="Restore"
+                                                    Tag="{x:Bind}"
+                                                    Style="{StaticResource AccentButtonStyle}"
+                                                    Click="OnRestoreInAppBackupClicked" />
+                                            <Button Content="Delete"
+                                                    Tag="{x:Bind}"
+                                                    Click="OnDeleteInAppBackupClicked" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </Grid>
+        </NavigationView>
+    </Grid>
+</Window>
