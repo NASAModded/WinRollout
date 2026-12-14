@@ -530,7 +530,13 @@ public sealed partial class MainWindow : Window
             return;
 
         var prio = _selectedPriority;
-        var updates = vm.Definition.FeatureIds.Select(id => new RtlFeatureConfigurationUpdate
+        uint[] targetIds = !reset && state == RtlFeatureEnabledState.Enabled && vm.ActionableFeatureIds.Length > 0
+            ? vm.ActionableFeatureIds
+            : vm.PresentFeatureIds.Length > 0
+                ? vm.PresentFeatureIds
+                : vm.Definition.FeatureIds;
+
+        var updates = targetIds.Select(id => new RtlFeatureConfigurationUpdate
         {
             FeatureId = id,
             Priority = prio,

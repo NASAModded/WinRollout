@@ -27,8 +27,15 @@ public sealed class KnownRolloutViewModel : INotifyPropertyChanged
     private RtlFeatureConfigurationPriority? _effectivePriority;
     private bool _isPresentInKernel;
     private bool _isPresentInCfr;
+    private bool _isHeldBackCfr;
+    private bool _isPendingReboot;
+    private bool _isLockedByOs;
     private string? _flightId;
     private int _enabledCount;
+    private int _presentCount;
+    private int _disabledCount;
+    private uint[] _presentFeatureIds = [];
+    private uint[] _actionableFeatureIds = [];
 
     public KnownRolloutViewModel(KnownRolloutDefinition definition)
     {
@@ -39,7 +46,9 @@ public sealed class KnownRolloutViewModel : INotifyPropertyChanged
     public string Description => Definition.Description;
     public string Category => Definition.Category;
     public string BuildLabel => Definition.BuildLabel;
-    public string FeatureIdsText => string.Join(", ", Definition.FeatureIds);
+    public string FeatureIdsText => PresentFeatureIds.Length > 0
+        ? string.Join(", ", PresentFeatureIds)
+        : string.Join(", ", Definition.FeatureIds);
     public bool RequiresExplorerRestart => Definition.RequiresExplorerRestart;
     public bool RequiresReboot => Definition.RequiresReboot;
 
@@ -91,6 +100,42 @@ public sealed class KnownRolloutViewModel : INotifyPropertyChanged
         set { if (_isPresentInCfr != value) { _isPresentInCfr = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusBadgeText)); } }
     }
 
+    public bool IsHeldBackCfr
+    {
+        get => _isHeldBackCfr;
+        set { if (_isHeldBackCfr != value) { _isHeldBackCfr = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusBadgeText)); } }
+    }
+
+    public bool IsPendingReboot
+    {
+        get => _isPendingReboot;
+        set
+        {
+            if (_isPendingReboot != value)
+            {
+                _isPendingReboot = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(CanEnable));
+                OnPropertyChanged(nameof(StatusBadgeText));
+            }
+        }
+    }
+
+    public bool IsLockedByOs
+    {
+        get => _isLockedByOs;
+        set
+        {
+            if (_isLockedByOs != value)
+            {
+                _isLockedByOs = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(CanEnable));
+                OnPropertyChanged(nameof(StatusBadgeText));
+            }
+        }
+    }
+
     public string? FlightId
     {
         get => _flightId;
@@ -103,8 +148,32 @@ public sealed class KnownRolloutViewModel : INotifyPropertyChanged
         set { if (_enabledCount != value) { _enabledCount = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusBadgeText)); } }
     }
 
+    public int PresentCount
+    {
+        get => _presentCount;
+        set { if (_presentCount != value) { _presentCount = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusBadgeText)); } }
+    }
+
+    public int DisabledCount
+    {
+        get => _disabledCount;
+        set { if (_disabledCount != value) { _disabledCount = value; OnPropertyChanged(); OnPropertyChanged(nameof(StatusBadgeText)); } }
+    }
+
+    public uint[] PresentFeatureIds
+    {
+        get => _presentFeatureIds;
+        set { _presentFeatureIds = value; OnPropertyChanged(); OnPropertyChanged(nameof(FeatureIdsText)); }
+    }
+
+    public uint[] ActionableFeatureIds
+    {
+        get => _actionableFeatureIds;
+        set { _actionableFeatureIds = value; OnPropertyChanged(); OnPropertyChanged(nameof(CanEnable)); }
+    }
+
     public bool IsEnabled => EffectiveState == RtlFeatureEnabledState.Enabled;
-    public bool CanEnable => !IsEnabled;
+    public bool CanEnable => !IsEnabled && !IsPendingReboot && !IsLockedByOs && ActionableFeatureIds.Length > 0;
 
     public string PriorityText => EffectivePriority.HasValue
         ? $"{EffectivePriority.Value} ({(uint)EffectivePriority.Value})"
@@ -116,15 +185,24 @@ public sealed class KnownRolloutViewModel : INotifyPropertyChanged
     {
         get
         {
-            if (EffectiveState == RtlFeatureEnabledState.Enabled)
+            int total = PresentCount > 0 ? PresentCount : Definition.FeatureIds.Length;
+            if (IsEnabled)
+                return "Enabled";
+            if (IsPendingReboot)
+                return "Pending Reboot";
+            if (IsLockedByOs)
+                return EffectivePriority.HasValue ? $"Locked by OS ({EffectivePriority.Value})" : "Locked by OS";
+            if (EnabledCount > 0 && EnabledCount < total)
             {
-                return Definition.FeatureIds.Length > 1 && EnabledCount < Definition.FeatureIds.Length
-                    ? $"Partial ({EnabledCount}/{Definition.FeatureIds.Length})"
-                    : "Enabled";
+                if (IsHeldBackCfr)
+                    return $"Partial ({EnabledCount}/{total}) · Held Back (CFR)";
+                if (DisabledCount > 0)
+                    return $"Partial ({EnabledCount}/{total}) · {DisabledCount} Disabled";
+                return $"Partial ({EnabledCount}/{total})";
             }
-            if (EffectiveState == RtlFeatureEnabledState.Disabled && IsPresentInCfr)
+            if (IsHeldBackCfr)
                 return "Held Back (CFR)";
-            if (EffectiveState == RtlFeatureEnabledState.Disabled)
+            if (EffectiveState == RtlFeatureEnabledState.Disabled || DisabledCount > 0)
                 return "Disabled";
             return "Default (Build)";
         }
@@ -173,15 +251,25 @@ public sealed class LiveFeatureItem
     public RtlFeatureConfigurationPriority EffectivePriority =>
         RuntimePriority ?? BootPriority ?? RtlFeatureConfigurationPriority.ImageDefault;
 
+    public bool IsLockedByOs =>
+        EffectiveState == RtlFeatureEnabledState.Disabled &&
+        (EffectivePriority == RtlFeatureConfigurationPriority.Security ||
+         EffectivePriority == RtlFeatureConfigurationPriority.ImageOverride);
+
+    public bool IsPendingReboot =>
+        !IsEnabled && BootState == RtlFeatureEnabledState.Enabled;
+
     public bool IsHeldBackCfr =>
-        HasCfrEntry && CfrState == RtlFeatureEnabledState.Disabled && EffectiveState != RtlFeatureEnabledState.Enabled;
+        HasCfrEntry && CfrState == RtlFeatureEnabledState.Disabled && EffectiveState != RtlFeatureEnabledState.Enabled && !IsLockedByOs;
 
     public bool IsEnabled => EffectiveState == RtlFeatureEnabledState.Enabled;
-    public bool CanEnable => !IsEnabled;
+    public bool CanEnable => !IsEnabled && !IsPendingReboot && !IsLockedByOs;
 
     public string StateLabel => EffectiveState switch
     {
         RtlFeatureEnabledState.Enabled => "Enabled",
+        _ when IsPendingReboot => "Pending Reboot (Enabled)",
+        RtlFeatureEnabledState.Disabled when IsLockedByOs => $"Locked Disabled ({EffectivePriority})",
         RtlFeatureEnabledState.Disabled => HasCfrEntry ? "Held Back (CFR)" : "Disabled",
         _ => "Default"
     };

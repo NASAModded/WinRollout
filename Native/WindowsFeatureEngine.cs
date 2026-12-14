@@ -295,7 +295,7 @@ public static class WindowsFeatureEngine
                 ref stamp,
                 RtlFeatureConfigurationType.Runtime,
                 array,
-                array.Length);
+                (nuint)array.Length);
         }
 
         bool bootUpdated = false;

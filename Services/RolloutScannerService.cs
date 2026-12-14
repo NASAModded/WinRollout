@@ -115,6 +115,11 @@ public static class RolloutScannerService
             regById.TryGetValue(id, out var regList);
             bool inUserLedger = userLedger.TryGetValue(id, out var ledgerRec);
 
+            // Catalog IDs that return STATUS_NOT_FOUND in both Runtime and Boot stores and have
+            // no registry override or user ledger entry do not exist on this build—do not emit fake rows.
+            if (!hasRuntime && !hasBoot && (regList is null || regList.Count == 0) && !inUserLedger)
+                continue;
+
             var cfrEntry = regList?.FirstOrDefault(r => r.Priority == RtlFeatureConfigurationPriority.Service);
             if (cfrEntry is not null)
                 cfrRegistryLookup[id] = cfrEntry;
@@ -244,65 +249,139 @@ public static class RolloutScannerService
             }
         }
 
-        // Build-matched curated rollouts with live resolved state
+        // Build-matched curated rollouts with authoritative, foolproof live state resolution
         var knownRollouts = new List<KnownRolloutViewModel>();
         foreach (var def in buildRolloutDefs)
         {
             var vm = new KnownRolloutViewModel(def);
+            var presentIds = new List<uint>(def.FeatureIds.Length);
+            var actionableIds = new List<uint>(def.FeatureIds.Length);
+
             int enabledCount = 0;
-            bool anyInKernel = false;
+            int disabledCount = 0;
+            int cfrHeldBackCount = 0;
+            int osLockedDisabledCount = 0;
+            int pendingRebootEnableCount = 0;
             bool anyInCfr = false;
             string? flight = null;
-            RtlFeatureConfigurationPriority? topPriority = null;
-            RtlFeatureEnabledState resolvedState = RtlFeatureEnabledState.Default;
+            RtlFeatureConfigurationPriority? blockingPriority = null;
+            RtlFeatureConfigurationPriority? highestPriority = null;
 
             foreach (var fid in def.FeatureIds)
             {
                 bool hasRt = runtimeById.TryGetValue(fid, out var rtCfg);
+                bool hasBt = bootById.TryGetValue(fid, out var btCfg);
+                bool hasReg = regById.TryGetValue(fid, out var entries) && entries.Count > 0;
+
+                // Ignore IDs that do not exist in this build's kernel store or registry overrides (STATUS_NOT_FOUND)
+                if (!hasRt && !hasBt && !hasReg)
+                    continue;
+
+                presentIds.Add(fid);
+
+                // Authoritative effective state: prefer Runtime kernel store, fall back to Boot store, then highest registry entry
+                RtlFeatureEnabledState effState;
+                RtlFeatureConfigurationPriority effPrio;
                 if (hasRt)
                 {
-                    anyInKernel = true;
-                    if (rtCfg.EnabledState == RtlFeatureEnabledState.Enabled)
-                        enabledCount++;
-
-                    if (topPriority is null || (uint)rtCfg.Priority >= (uint)topPriority.Value)
-                    {
-                        topPriority = rtCfg.Priority;
-                        resolvedState = rtCfg.EnabledState;
-                    }
+                    effState = rtCfg.EnabledState;
+                    effPrio = rtCfg.Priority;
+                }
+                else if (hasBt)
+                {
+                    effState = btCfg.EnabledState;
+                    effPrio = btCfg.Priority;
+                }
+                else
+                {
+                    var topReg = entries!.OrderByDescending(e => (uint)e.Priority).First();
+                    effState = topReg.EnabledState;
+                    effPrio = topReg.Priority;
                 }
 
-                if (regById.TryGetValue(fid, out var entries))
+                if (highestPriority is null || (uint)effPrio >= (uint)highestPriority.Value)
+                    highestPriority = effPrio;
+
+                bool idHasCfr = effPrio == RtlFeatureConfigurationPriority.Service;
+                bool idHeldBackByCfr = effPrio == RtlFeatureConfigurationPriority.Service &&
+                                       effState == RtlFeatureEnabledState.Disabled;
+                if (hasReg)
                 {
-                    var svc = entries.FirstOrDefault(e => e.Priority == RtlFeatureConfigurationPriority.Service);
+                    var svc = entries!.FirstOrDefault(e => e.Priority == RtlFeatureConfigurationPriority.Service);
                     if (svc is not null)
                     {
-                        anyInCfr = true;
+                        idHasCfr = true;
                         flight ??= svc.FlightId;
+                        if (svc.EnabledState == RtlFeatureEnabledState.Disabled)
+                            idHeldBackByCfr = true;
                     }
+                }
+                if (idHasCfr)
+                    anyInCfr = true;
+
+                bool isOsLockedDisabled =
+                    effState == RtlFeatureEnabledState.Disabled &&
+                    (effPrio == RtlFeatureConfigurationPriority.Security ||
+                     effPrio == RtlFeatureConfigurationPriority.ImageOverride);
+
+                if (effState == RtlFeatureEnabledState.Enabled)
+                {
+                    enabledCount++;
+                }
+                else if (hasBt && btCfg.EnabledState == RtlFeatureEnabledState.Enabled)
+                {
+                    pendingRebootEnableCount++;
+                    if (blockingPriority is null || (uint)btCfg.Priority >= (uint)blockingPriority.Value)
+                        blockingPriority = btCfg.Priority;
+                }
+                else
+                {
+                    if (effState == RtlFeatureEnabledState.Disabled)
+                    {
+                        disabledCount++;
+                        if (isOsLockedDisabled)
+                            osLockedDisabledCount++;
+                        else if (idHeldBackByCfr)
+                            cfrHeldBackCount++;
+                    }
+
+                    if (!isOsLockedDisabled)
+                        actionableIds.Add(fid);
+
+                    if (blockingPriority is null || (uint)effPrio >= (uint)blockingPriority.Value)
+                        blockingPriority = effPrio;
                 }
             }
 
-            if (enabledCount == def.FeatureIds.Length && def.FeatureIds.Length > 0)
-            {
-                resolvedState = RtlFeatureEnabledState.Enabled;
-            }
-            else if (resolvedState == RtlFeatureEnabledState.Enabled)
-            {
-                // Partially enabled multi-ID rollout: keep available to finish enabling
-                resolvedState = RtlFeatureEnabledState.Default;
-            }
+            // Skip rollouts that do not exist in this build's feature store at all (retired/graduated or absent)
+            if (presentIds.Count == 0)
+                continue;
 
+            bool allPresentEnabled = enabledCount == presentIds.Count;
+            bool allRemainingPendingReboot = !allPresentEnabled && (enabledCount + pendingRebootEnableCount == presentIds.Count);
+            bool allRemainingLockedByOs = !allPresentEnabled && !allRemainingPendingReboot && actionableIds.Count == 0 && osLockedDisabledCount > 0;
+
+            // Hide features that are already fully enabled on this build, or locked disabled by OS Security(9)/ImageOverride(15)
+            if (allPresentEnabled || allRemainingLockedByOs)
+                continue;
+
+            vm.PresentCount = presentIds.Count;
             vm.EnabledCount = enabledCount;
-            vm.IsPresentInKernel = anyInKernel;
+            vm.DisabledCount = disabledCount;
+            vm.PresentFeatureIds = [.. presentIds];
+            vm.ActionableFeatureIds = [.. actionableIds];
+            vm.IsPresentInKernel = true;
             vm.IsPresentInCfr = anyInCfr;
+            vm.IsHeldBackCfr = cfrHeldBackCount > 0;
+            vm.IsPendingReboot = allRemainingPendingReboot;
+            vm.IsLockedByOs = false;
             vm.FlightId = flight;
-            vm.EffectivePriority = topPriority;
-            vm.EffectiveState = resolvedState;
+            vm.EffectivePriority = blockingPriority ?? highestPriority;
+            vm.EffectiveState = disabledCount > 0
+                ? RtlFeatureEnabledState.Disabled
+                : RtlFeatureEnabledState.Default;
 
-            // Hide features that are already enabled from Build Rollouts
-            if (!vm.IsEnabled)
-                knownRollouts.Add(vm);
+            knownRollouts.Add(vm);
         }
 
         if (graduatedIdsToRemoveFromLedger.Count > 0)
@@ -310,7 +389,8 @@ public static class RolloutScannerService
 
         // Sort available build-matched rollouts: held-back CFR features FIRST
         knownRollouts = knownRollouts
-            .OrderByDescending(r => r.IsPresentInCfr)
+            .OrderByDescending(r => r.IsHeldBackCfr)
+            .ThenByDescending(r => r.IsPresentInCfr)
             .ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 

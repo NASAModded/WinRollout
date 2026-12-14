@@ -32,7 +32,7 @@ internal static class NtdllInterop
         ref ulong previousChangeStamp,
         RtlFeatureConfigurationType featureConfigurationType,
         [In] RtlFeatureConfigurationUpdate[] featureConfigurations,
-        int featureConfigurationCount);
+        nuint featureConfigurationCount);
 
     [DllImport("ntdll.dll", CharSet = CharSet.Unicode)]
     public static extern int RtlCreateBootStatusDataFile(string? bootStatusPath);

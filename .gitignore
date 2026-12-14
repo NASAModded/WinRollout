@@ -12,3 +12,8 @@ dist/
 .vscode/
 Thumbs.db
 Desktop.ini
+
+# Unrelated local folders
+tools/
+uploads/
+
